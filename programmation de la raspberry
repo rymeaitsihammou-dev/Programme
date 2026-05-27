@@ -1,0 +1,233 @@
+from picamera2 import Picamera2
+from ultralytics import YOLO
+from http import server
+from threading import Condition
+import socketserver
+import threading
+import cv2
+import time
+import serial
+
+
+
+RASPBERRY_IP = "172.20.10.11"   # Change si ton IP change
+ARDUINO_PORT = "/dev/ttyACM0"   # Mets /dev/ttyUSB0 si besoin
+BAUD_RATE = 9600
+
+COOLDOWN_TIME = 7       # Temps pendant lequel on ignore les nouveaux STOP
+CONFIDENCE_LIMIT = 0.40 # Seuil de confiance YOLO
+
+
+
+PAGE = """\
+<html>
+<head>
+<title>YOLO STOP Detection</title>
+</head>
+<body>
+<h1>YOLO STOP Detection</h1>
+<img src="stream.mjpg" width="640" height="480" />
+</body>
+</html>
+"""
+
+class StreamingOutput:
+    def __init__(self):
+        self.frame = None
+        self.condition = Condition()
+
+    def update_frame(self, frame):
+        ret, jpeg = cv2.imencode(".jpg", frame)
+        if ret:
+            with self.condition:
+                self.frame = jpeg.tobytes()
+                self.condition.notify_all()
+
+class StreamingHandler(server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path == "/":
+            self.send_response(301)
+            self.send_header("Location", "/index.html")
+            self.end_headers()
+
+        elif self.path == "/index.html":
+            content = PAGE.encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.send_header("Content-Length", len(content))
+            self.end_headers()
+            self.wfile.write(content)
+
+        elif self.path == "/stream.mjpg":
+            self.send_response(200)
+            self.send_header("Age", 0)
+            self.send_header("Cache-Control", "no-cache, private")
+            self.send_header("Pragma", "no-cache")
+            self.send_header(
+                "Content-Type",
+                "multipart/x-mixed-replace; boundary=FRAME"
+            )
+            self.end_headers()
+
+            try:
+                while True:
+                    with output.condition:
+                        output.condition.wait()
+                        frame = output.frame
+
+                    if frame is None:
+                        continue
+
+                    self.wfile.write(b"--FRAME\r\n")
+                    self.send_header("Content-Type", "image/jpeg")
+                    self.send_header("Content-Length", len(frame))
+                    self.end_headers()
+                    self.wfile.write(frame)
+                    self.wfile.write(b"\r\n")
+
+            except Exception:
+                pass
+
+        else:
+            self.send_error(404)
+            self.end_headers()
+
+class StreamingServer(socketserver.ThreadingMixIn, server.HTTPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+
+
+
+try:
+    arduino = serial.Serial(ARDUINO_PORT, BAUD_RATE, timeout=1)
+    time.sleep(2)
+    print(f"Arduino connecté sur {ARDUINO_PORT}")
+except Exception as e:
+    arduino = None
+    print("Erreur : Arduino non connecté.")
+    print(e)
+
+
+model = YOLO("yolo11n.pt")
+
+
+
+picam2 = Picamera2()
+picam2.preview_configuration.main.size = (640, 480)
+picam2.preview_configuration.main.format = "RGB888"
+picam2.configure("preview")
+picam2.start()
+
+time.sleep(2)
+
+
+
+output = StreamingOutput()
+
+address = ("", 8000)
+http_server = StreamingServer(address, StreamingHandler)
+
+server_thread = threading.Thread(target=http_server.serve_forever)
+server_thread.daemon = True
+server_thread.start()
+
+print("YOLO STOP detection started.")
+print(f"Open on your PC: http://{RASPBERRY_IP}:8000")
+print("Ctrl+C pour arrêter.")
+
+
+
+last_stop_time = 0
+
+try:
+    while True:
+        frame = picam2.capture_array()
+
+        # Détection YOLO
+        results = model(frame, imgsz=320, conf=CONFIDENCE_LIMIT, verbose=False)
+
+        stop_detected = False
+        best_confidence = 0.0
+
+        for result in results:
+            for box in result.boxes:
+                class_id = int(box.cls[0])
+                confidence = float(box.conf[0])
+                class_name = model.names[class_id]
+
+                if class_name == "stop sign":
+                    stop_detected = True
+                    best_confidence = max(best_confidence, confidence)
+
+                    x1, y1, x2, y2 = box.xyxy[0]
+                    x1, y1, x2, y2 = int(x1), int(y1), int(x2), int(y2)
+
+                    # Rectangle autour du panneau STOP
+                    cv2.rectangle(
+                        frame,
+                        (x1, y1),
+                        (x2, y2),
+                        (0, 255, 0),
+                        2
+                    )
+
+                    # Texte sur l'image
+                    cv2.putText(
+                        frame,
+                        f"STOP DETECTED {confidence:.2f}",
+                        (x1, max(y1 - 10, 30)),
+                        cv2.FONT_HERSHEY_SIMPLEX,
+                        0.7,
+                        (0, 255, 0),
+                        2
+                    )
+
+        current_time = time.time()
+        time_since_last_stop = current_time - last_stop_time
+
+        if stop_detected and time_since_last_stop > COOLDOWN_TIME:
+            print(f"STOP DETECTED | confidence = {best_confidence:.2f}")
+            print("Message envoyé à Arduino : STOP")
+
+            if arduino is not None:
+                arduino.write(b"STOP\n")
+
+            last_stop_time = current_time
+
+        elif stop_detected and time_since_last_stop <= COOLDOWN_TIME:
+            remaining_time = COOLDOWN_TIME - time_since_last_stop
+            print(f"STOP ignoré | cooldown actif : {remaining_time:.1f}s restantes")
+
+            cv2.putText(
+                frame,
+                f"COOLDOWN {remaining_time:.1f}s",
+                (20, 80),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.8,
+                (255, 165, 0),
+                2
+            )
+
+        else:
+            cv2.putText(
+                frame,
+                "NO STOP",
+                (20, 40),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                1,
+                (255, 0, 0),
+                2
+            )
+
+        # Envoyer l'image modifiée vers le navigateur
+        output.update_frame(frame)
+
+except KeyboardInterrupt:
+    print("Stopping...")
+
+finally:
+    picam2.stop()
+    http_server.shutdown()
+
+    if arduino is not None:
+        arduino.close()
