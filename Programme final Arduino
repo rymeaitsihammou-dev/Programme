@@ -1,0 +1,177 @@
+// --- CONFIGURATION DES PINS MOTEURS ---
+// GND en NOIR
+// VCC en Rouge
+int IN1 = 2; //orange
+int IN2 = 4;  //orange
+int ENA = 3;  // Vitesse Moteur Gauche // blanc
+
+int IN3 = 8; //vert
+int IN4 = 9; //vert
+int ENB = 10; // Vitesse Moteur Droit // blanc
+
+// --- CONFIGURATION DES PINS CAPTEUR (Ultrasons) ---
+int pinTrig = 11; // Déclencheur (envoi du signal) // bleu
+int pinEcho = 12; // Écho (réception du signal) // bleu
+
+// --- CONFIGURATION DES PINS CAPTEURS (3 Capteurs) ---
+int pinG = A0; // Gauche // bleu
+int pinM = A1; // Milieu // bleu 
+int pinD = A2; // Droite // bleu
+
+// Variables pour stocker la "quantité" de noir (entre 0 et 1023)
+int valeurG, valeurM, valeurD;
+
+// --- LE SEUIL DE NOIR ---
+// Si la valeur est AU-DESSUS de ce seuil, l'Arduino considère que c'est du NOIR.
+// Tu pourras modifier ce chiffre (ex: 400, 600) selon tes tests.
+int seuilNoir = 800;
+
+// Vitesse de croisière des moteurs (ajustable entre 0 et 255)
+int vitesse = 140;
+
+// --- VARIABLES ---
+long temps;
+float distance;
+
+// --- SETUP ---
+void setup() { 
+  // Configuration des moteurs
+  pinMode(IN1, OUTPUT); 
+  pinMode(IN2, OUTPUT); 
+  pinMode(ENA, OUTPUT); 
+  pinMode(IN3, OUTPUT); 
+  pinMode(IN4, OUTPUT); 
+  pinMode(ENB, OUTPUT); 
+  
+  // Configuration du capteur ultra son
+  pinMode(pinTrig, OUTPUT); // Le Trig émet, donc c'est une SORTIE
+  pinMode(pinEcho, INPUT);  // L'Echo reçoit, donc c'est une ENTRÉE
+  
+  // Permet de voir la distance sur l'ordinateur (Outils > Moniteur série)
+  Serial.begin(9600); 
+
+  // Configuration des capteurs infrarouges
+  pinMode(pinG, INPUT);
+  pinMode(pinM, INPUT);
+  pinMode(pinD, INPUT);
+} 
+
+// --- FONCTIONS DE DÉPLACEMENT ---
+void avancer() { 
+  digitalWrite(IN1, LOW); 
+  digitalWrite(IN2, HIGH); 
+  analogWrite(ENA, 50); 
+  
+  digitalWrite(IN3, HIGH); 
+  digitalWrite(IN4, LOW); 
+  analogWrite(ENB, 50); 
+} 
+void gauche() { 
+  digitalWrite(IN1, LOW); 
+  digitalWrite(IN2, LOW); 
+  analogWrite(ENA, 0); 
+  
+  digitalWrite(IN3, HIGH); 
+  digitalWrite(IN4, LOW); 
+  analogWrite(ENB, 50); 
+} 
+void droite() { 
+  digitalWrite(IN1, LOW); 
+  digitalWrite(IN2, HIGH); 
+  analogWrite(ENA, 50); 
+  
+  digitalWrite(IN3, LOW); 
+  digitalWrite(IN4, LOW); 
+  analogWrite(ENB, 0); 
+} 
+void stopMoteur() { 
+  digitalWrite(IN1, LOW); 
+  digitalWrite(IN2, LOW); 
+  digitalWrite(IN3, LOW); 
+  digitalWrite(IN4, LOW); 
+  analogWrite(ENA, 0);
+  analogWrite(ENB, 0);
+} 
+
+// --- BOUCLE PRINCIPALE ---
+void loop() { 
+// --- test1 avancer la voiture---
+// On active les lignes en enlevant les "//"
+  // droite();     // Le robot avance
+  // delay(4000);   // Pendant 4 secondes
+  
+  // stopMoteur();  // Le robot s'arrête
+  // delay(4000);   // Pendant 4 secondes avant de recommencer
+
+
+// // --- test2 stop devant un obsctacle ---
+//   // 1. On demande au capteur de mesurer la distance
+//   digitalWrite(pinTrig, LOW);
+//   delayMicroseconds(2);
+//   digitalWrite(pinTrig, HIGH); // On envoie une impulsion
+//   delayMicroseconds(10);
+//   digitalWrite(pinTrig, LOW);
+  
+//   // 2. On mesure le temps de retour du signal (en microsecondes)
+//   temps = pulseIn(pinEcho, HIGH);
+  
+//   // 3. On calcule la distance en cm
+//   // (Vitesse du son = 340 m/s, divisé par 2 pour l'aller-retour)
+//   distance = temps * 0.034 / 2;
+  
+//   // Optionnel : On affiche la distance sur le moniteur série de l'ordinateur
+//   Serial.print("Distance : ");
+//   Serial.print(distance);
+//   Serial.println(" cm");
+
+//   // 4. LOGIQUE D'ÉVITEMENT D'OBSTACLE
+//   if (distance > 0 && distance < 20) { 
+//     // Si un obstacle est détecté à moins de 20 cm
+//     stopMoteur(); // On s'arrête immédiatement
+//   } 
+//   else {
+//     // Si la voie est libre
+//     avancer();    // On continue d'avancer
+//   }
+  
+//   delay(100); // Petite pause de 0.1 seconde avant la prochaine mesure
+
+
+
+// // // --- test3 suivre la ligne ---
+// 1. On lit la valeur précise des capteurs (analogRead)
+  valeurG = analogRead(pinG);
+  valeurM = analogRead(pinM);
+  valeurD = analogRead(pinD);
+
+  // 2. ESPIONNAGE (Pour voir ce que tes capteurs captent en direct)
+  Serial.print("G: "); Serial.print(valeurG);
+  Serial.print(" | M: "); Serial.print(valeurM);
+  Serial.print(" | D: "); Serial.println(valeurD);
+
+  // 3. LOGIQUE DE SUIVI DE LIGNE AVEC LE SEUIL
+  
+  // Si le Milieu voit du noir ET que les côtés voient du blanc
+  if (valeurM > seuilNoir && valeurG < seuilNoir && valeurD < seuilNoir) {
+    avancer();
+  }
+  // Si le Gauche voit du noir -> on redresse à gauche
+  else if (valeurG > seuilNoir) {
+    droite();
+  }
+  // Si le Droite voit du noir -> on redresse à droite
+  else if (valeurD > seuilNoir) {
+    gauche();
+  }
+  // Si tout le monde est sur le blanc
+  else if (valeurG < seuilNoir && valeurM < seuilNoir && valeurD < seuilNoir) {
+    stopMoteur(); 
+  }
+  
+  delay(50);
+
+
+
+
+
+}
